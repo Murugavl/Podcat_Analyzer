@@ -1,18 +1,23 @@
 import asyncio
+import sys
 from unittest.mock import Mock
 
 from backend.ml import model_cache
 
 
+def test_transformers_import_is_deferred():
+    assert "transformers" not in sys.modules
+
+
 def test_model_cache_reuses_only_the_current_pipeline(monkeypatch):
     loaded = []
 
-    def fake_pipeline(task, model=None, **options):
+    def fake_pipeline(task, model_name, options):
         result = object()
-        loaded.append((task, model, options, result))
+        loaded.append((task, model_name, dict(options), result))
         return result
 
-    monkeypatch.setattr(model_cache, "pipeline", fake_pipeline)
+    monkeypatch.setattr(model_cache, "_create_pipeline", fake_pipeline)
     model_cache.clear_model_cache()
 
     summarizer = model_cache.get_summarizer()
@@ -37,8 +42,8 @@ def test_app_startup_does_not_load_models(monkeypatch):
     from backend import main
 
     model_cache.clear_model_cache()
-    load_pipeline = Mock(side_effect=AssertionError("Model loaded during startup"))
-    monkeypatch.setattr(model_cache, "pipeline", load_pipeline)
+    create_pipeline = Mock(side_effect=AssertionError("Model loaded during startup"))
+    monkeypatch.setattr(model_cache, "_create_pipeline", create_pipeline)
 
     scheduled = []
 
@@ -55,4 +60,4 @@ def test_app_startup_does_not_load_models(monkeypatch):
     asyncio.run(main.startup())
 
     assert len(scheduled) == 1
-    load_pipeline.assert_not_called()
+    create_pipeline.assert_not_called()

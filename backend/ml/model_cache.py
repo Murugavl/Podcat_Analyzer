@@ -2,13 +2,17 @@
 import gc
 from functools import lru_cache
 
-from transformers import pipeline
+
+def _create_pipeline(task, model_name, options):
+    from transformers import pipeline
+
+    return pipeline(task, model=model_name, **dict(options))
 
 
 # Keep only one heavyweight Transformers pipeline resident at a time.
 @lru_cache(maxsize=1)
 def _load_pipeline(task, model_name, options=()):
-    return pipeline(task, model=model_name, **dict(options))
+    return _create_pipeline(task, model_name, options)
 
 
 def clear_model_cache():
