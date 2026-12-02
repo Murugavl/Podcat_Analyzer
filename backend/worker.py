@@ -2,12 +2,12 @@
 import asyncio
 import os
 import logging
+from time import perf_counter
 from concurrent.futures import ThreadPoolExecutor
 
 from backend import session_store
 from backend.ml import processor
 from backend.ml.model_cache import (
-    get_whisper_model,
     get_translator_to_en,
     get_summarizer,
     get_sentiment_analyzer,
@@ -39,20 +39,31 @@ class PodcastWorker:
         logger.info(f"Enqueued job {job_id} for file {filename}")
 
     async def process_job(self, session_id, job_id, audio_path, filename):
+        job_started = perf_counter()
         logger.info(f"Started processing job {job_id}")
         try:
             session_store.update_job_status(session_id, job_id, "processing")
 
             # Run CPU-bound tasks in ThreadPoolExecutor
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             with ThreadPoolExecutor() as pool:
+                async def run_stage(stage_name, operation, *args):
+                    stage_started = perf_counter()
+                    try:
+                        return await loop.run_in_executor(pool, operation, *args)
+                    finally:
+                        logger.info(
+                            "Job %s stage '%s' took %.2f seconds",
+                            job_id,
+                            stage_name,
+                            perf_counter() - stage_started,
+                        )
+
                 # 1. Transcribe audio
-                whisper_model = get_whisper_model()
-                transcript, detected_lang = await loop.run_in_executor(
-                    pool,
+                transcript, detected_lang = await run_stage(
+                    "transcription",
                     processor.transcribe_audio,
-                    whisper_model,
-                    audio_path
+                    audio_path,
                 )
 
                 if not transcript.strip():
@@ -61,21 +72,27 @@ class PodcastWorker:
                 # 2. Translate text if lang != "en"
                 translated_transcript = transcript
                 if detected_lang != "en":
-                    translator_to_en = get_translator_to_en()
-                    translated_transcript = await loop.run_in_executor(
-                        pool,
+                    translator_to_en = await run_stage(
+                        "load translator",
+                        get_translator_to_en,
+                    )
+                    translated_transcript = await run_stage(
+                        "translation to English",
                         processor.translate_text,
                         translator_to_en,
-                        transcript
+                        transcript,
                     )
 
                 # 3. Summarize text
-                summarizer_model = get_summarizer()
-                summary_en = await loop.run_in_executor(
-                    pool,
+                summarizer_model = await run_stage(
+                    "load summarizer",
+                    get_summarizer,
+                )
+                summary_en = await run_stage(
+                    "summarization",
                     processor.summarize_text,
                     summarizer_model,
-                    translated_transcript
+                    translated_transcript,
                 )
 
                 # 4. Translate summary back if lang != "en".
@@ -85,13 +102,17 @@ class PodcastWorker:
                 summary_original = summary_en
                 if detected_lang != "en":
                     try:
-                        translator_back = get_translator_back(detected_lang)
-                        summary_original = await loop.run_in_executor(
-                            pool,
+                        translator_back = await run_stage(
+                            "load back-translator",
+                            get_translator_back,
+                            detected_lang,
+                        )
+                        summary_original = await run_stage(
+                            "translation to original language",
                             processor.translate_text,
                             translator_back,
                             summary_en,
-                            1000  # max length for back translation
+                            1000,  # max length for back translation
                         )
                     except Exception:
                         logger.warning(
@@ -102,21 +123,27 @@ class PodcastWorker:
                         summary_original = summary_en
 
                 # 5. Analyze sentiment
-                sentiment_analyzer = get_sentiment_analyzer()
-                sentiment_res = await loop.run_in_executor(
-                    pool,
+                sentiment_analyzer = await run_stage(
+                    "load sentiment model",
+                    get_sentiment_analyzer,
+                )
+                sentiment_res = await run_stage(
+                    "sentiment analysis",
                     processor.analyze_sentiment,
                     sentiment_analyzer,
-                    translated_transcript
+                    translated_transcript,
                 )
 
                 # 6. Analyze emotions
-                emotion_analyzer = get_emotion_analyzer()
-                emotions_res = await loop.run_in_executor(
-                    pool,
+                emotion_analyzer = await run_stage(
+                    "load emotion model",
+                    get_emotion_analyzer,
+                )
+                emotions_res = await run_stage(
+                    "emotion analysis",
                     processor.analyze_emotions,
                     emotion_analyzer,
-                    translated_transcript
+                    translated_transcript,
                 )
 
             result_data = {
@@ -139,6 +166,11 @@ class PodcastWorker:
             logger.exception(f"Job {job_id} failed")
             session_store.update_job_status(session_id, job_id, "failed", error=str(e))
         finally:
+            logger.info(
+                "Job %s total processing time: %.2f seconds",
+                job_id,
+                perf_counter() - job_started,
+            )
             # Clean up temporary audio file
             if os.path.exists(audio_path):
                 try:

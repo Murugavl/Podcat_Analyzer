@@ -1,6 +1,9 @@
 # backend/ml/processor.py
+import json
 import re
 import logging
+import subprocess
+import sys
 
 # Logging is configured centrally in backend/main.py; a library module
 # shouldn't call logging.basicConfig() itself as an import side effect
@@ -21,10 +24,31 @@ def chunk_text(text, max_chars=512, overlap=50):
         start = end - overlap
     return chunks
 
-def transcribe_audio(model, audio_path):
+def transcribe_audio(audio_path):
     try:
-        result = model.transcribe(audio_path, task="transcribe")
-        return result.get("text", ""), result.get("language", "unknown")
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "backend.ml.whisper_worker",
+                audio_path,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode:
+            raise RuntimeError(
+                "faster-whisper worker failed with exit code "
+                f"{result.returncode}: {result.stderr.strip()}"
+            )
+
+        payload = json.loads(result.stdout)
+        transcript = payload.get("text")
+        language = payload.get("language")
+        if not isinstance(transcript, str) or not isinstance(language, str):
+            raise RuntimeError("faster-whisper worker returned an invalid result.")
+        return transcript, language
     except Exception:
         logging.exception("Error during transcription")
         raise
@@ -89,14 +113,31 @@ def summarize_text(summarizer, text, max_chunk_chars=1000):
                 current_chunk = sentence + " "
         if current_chunk:
             chunks.append(current_chunk.strip())
-            
+
         summaries = []
-        for chunk in chunks:
+        long_chunks = []
+        long_chunk_indices = []
+        for index, chunk in enumerate(chunks):
             if len(chunk.split()) < 30:
                 summaries.append(chunk)
             else:
-                s = summarizer(chunk, max_length=150, min_length=40, do_sample=False, truncation=True)[0]['summary_text']
-                summaries.append(s)
+                summaries.append("")
+                long_chunks.append(chunk)
+                long_chunk_indices.append(index)
+
+        if long_chunks:
+            results = summarizer(
+                long_chunks,
+                max_length=150,
+                min_length=40,
+                do_sample=False,
+                truncation=True,
+                batch_size=8,
+            )
+            if len(results) != len(long_chunk_indices):
+                raise RuntimeError("Summarizer returned an unexpected number of results.")
+            for index, result in zip(long_chunk_indices, results):
+                summaries[index] = result["summary_text"]
         return " ".join(summaries)
     except Exception:
         logging.exception("Error during summarization")
@@ -111,7 +152,7 @@ def analyze_sentiment(sentiment_analyzer, text):
         # One batched pipeline call instead of one call per chunk — far
         # fewer Python/tokenizer round trips, which matters a lot on a
         # CPU-constrained (e.g. Render free tier) instance.
-        results = sentiment_analyzer(chunks) if chunks else []
+        results = sentiment_analyzer(chunks, batch_size=16) if chunks else []
         labels = [r['label'] for r in results]
         scores = [r['score'] for r in results]
 
@@ -138,7 +179,8 @@ def analyze_emotions(emotion_analyzer, text):
         chunks = chunk_text(text, max_chars=512, overlap=0)
         rows = []
         if chunks:
-            all_scores = emotion_analyzer(chunks)
+            # Transformers defaults to batch_size=1, even for list inputs.
+            all_scores = emotion_analyzer(chunks, batch_size=16)
             for i, scores in enumerate(all_scores):
                 for s in scores:
                     rows.append({"Chunk": f"Chunk {i+1}", "Emotion": s['label'], "Score": s['score']})

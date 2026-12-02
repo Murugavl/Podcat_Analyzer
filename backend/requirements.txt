@@ -6,7 +6,9 @@ pydantic-settings==2.2.1
 # torch 2.3.0 is built against the NumPy 1.x ABI; NumPy 2.x breaks it
 # ("Failed to initialize NumPy: _ARRAY_API not found").
 numpy<2
-openai-whisper==20231117
+faster-whisper==1.2.1
+# faster-whisper 1.2.1 still uses the PyAV 15.1 open() options.
+av==15.1.0
 transformers==4.41.0
 # Helsinki-NLP/opus-mt-* translation models use a SentencePiece (Marian)
 # tokenizer; sacremoses silences a tokenisation warning.

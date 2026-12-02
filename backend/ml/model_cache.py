@@ -1,12 +1,7 @@
 # backend/ml/model_cache.py
-import whisper
-from transformers import pipeline
 from functools import lru_cache
+from transformers import pipeline
 from backend.config import settings
-
-@lru_cache(maxsize=1)
-def get_whisper_model():
-    return whisper.load_model(settings.WHISPER_MODEL_SIZE)
 
 @lru_cache(maxsize=1)
 def get_translator_to_en():

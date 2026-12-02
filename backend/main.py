@@ -6,7 +6,6 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from backend.config import settings
 from backend.ml.model_cache import (
-    get_whisper_model,
     get_translator_to_en,
     get_summarizer,
     get_sentiment_analyzer,
@@ -38,9 +37,8 @@ app.add_middleware(
 
 @app.on_event("startup")
 async def startup():
-    # Pre-load all models on startup so first request is fast
+    # Pre-load the PyTorch models. Whisper runs in an isolated process per job.
     try:
-        get_whisper_model()
         get_translator_to_en()
         get_summarizer()
         get_sentiment_analyzer()

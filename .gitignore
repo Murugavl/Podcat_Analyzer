@@ -11,10 +11,9 @@ logs/
 *.mp3
 *.wav
 *.txt
-# ...except the backend's own dependency/build files, which *.txt above
-# would otherwise silently exclude from every commit.
+# ...except the backend dependency file, which *.txt above would otherwise
+# silently exclude from every commit.
 !backend/requirements.txt
-!backend/constraints.txt
 # ...and the root-level files Hugging Face Spaces' Gradio SDK build reads
 # (requirements.txt, packages.txt, runtime.txt) — see app.py.
 !/requirements.txt

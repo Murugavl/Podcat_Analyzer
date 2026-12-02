@@ -1,9 +1,12 @@
 # backend/config.py
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
 
 class Settings(BaseSettings):
     WHISPER_MODEL_SIZE: str = Field(default="base")
+    WHISPER_DEVICE: Literal["cpu", "cuda"] = Field(default="cpu")
     MAX_UPLOAD_SIZE_MB: int = Field(default=100)
     AUDIO_TEMP_DIR: str = Field(default="audio")
     LOG_FILE: str = Field(default="logs/podcast_analyzer.log")

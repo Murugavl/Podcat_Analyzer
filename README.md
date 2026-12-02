@@ -22,11 +22,15 @@ frontend that drives the uploads and shows the results.
 
 | Step | Model |
 |------|-------|
-| Speech-to-text + language detection | OpenAI Whisper (`base`) |
+| Speech-to-text + language detection | faster-whisper / CTranslate2 (`base`, int8 CPU or float16 CUDA; isolated from PyTorch) |
 | Translation to / from English | Helsinki-NLP OPUS-MT |
 | Summarization | `facebook/bart-large-cnn` |
 | Sentiment | default HF `sentiment-analysis` pipeline |
 | Emotion (per chunk) | `j-hartmann/emotion-english-distilroberta-base` |
+
+Whisper defaults to CPU `int8`. Set `WHISPER_DEVICE=cuda` only when the host
+has a supported NVIDIA setup with CUDA 12 and cuDNN 9; CUDA support is not
+enabled just because a GPU is detected.
 
 Uploads are processed by a background worker; the frontend polls job status and
 loads the result when it's ready. There's no database — each browser gets an
@@ -59,6 +63,7 @@ docker compose up --build
 
 The first start downloads the model weights from Hugging Face, which can take a
 few minutes. After that they're cached.
+The faster-whisper checkpoint is downloaded on the first transcription.
 
 Without Docker, run the two halves separately:
 
@@ -81,9 +86,10 @@ refuses to start without it.
 
 ## Deploying (backend on Hugging Face Spaces, frontend on Vercel)
 
-This app loads Whisper, a summarizer, two translation models, and
-sentiment/emotion pipelines into memory at startup — comfortably under 2GB
-combined. That ruled out free-tier Render (512MB, OOM-crashes even after
+This app loads a summarizer, translation models, and sentiment/emotion
+pipelines into memory at startup. faster-whisper loads in a separate process
+for each transcription so it does not conflict with PyTorch's native runtime.
+That ruled out free-tier Render (512MB, OOM-crashes even after
 aggressive memory tuning) and paid Render wasn't an option, so the backend
 runs on **Hugging Face Spaces** instead: its free CPU tier gives 16GB RAM,
 no credit card required, and it already hosts every model this app
@@ -116,11 +122,12 @@ and the `Dockerfile`, which still exist for local Docker Compose use.
    `COOKIE_SECURE=true`. `COOKIE_SAMESITE`/`COOKIE_SECURE` are required as-is
    because the frontend and backend live on different domains, so the
    session cookie only survives as a cross-site cookie.
-4. First boot downloads all the model weights — expect several minutes
-   before the Space status goes green. A Space that's gone idle re-downloads
-   them on wake, since the free tier has no persistent disk (same tradeoff
-   Render's free tier had, but with far more RAM to work with while it
-   runs).
+4. First boot downloads the Transformers models — expect several minutes
+   before the Space status goes green. The faster-whisper checkpoint is
+   downloaded on the first transcription. A Space that's gone idle
+   re-downloads the models on wake, since the free tier has no persistent
+   disk (same tradeoff Render's free tier had, but with far more RAM to work
+   with while it runs).
 5. Note the Space's public URL, e.g. `https://<user>-<space-name>.hf.space`.
 
 ### Frontend — Vercel
