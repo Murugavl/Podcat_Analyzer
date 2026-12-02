@@ -1,29 +1,41 @@
 # backend/ml/model_cache.py
+import gc
 from functools import lru_cache
+
 from transformers import pipeline
-from backend.config import settings
 
+
+# Keep only one heavyweight Transformers pipeline resident at a time.
 @lru_cache(maxsize=1)
+def _load_pipeline(task, model_name, options=()):
+    return pipeline(task, model=model_name, **dict(options))
+
+
+def clear_model_cache():
+    _load_pipeline.cache_clear()
+    gc.collect()
+
+
 def get_translator_to_en():
-    return pipeline("translation", model="Helsinki-NLP/opus-mt-mul-en")
+    return _load_pipeline("translation", "Helsinki-NLP/opus-mt-mul-en")
 
-@lru_cache(maxsize=1)
+
 def get_summarizer():
-    return pipeline("summarization", model="sshleifer/distilbart-cnn-12-6")
+    return _load_pipeline("summarization", "sshleifer/distilbart-cnn-12-6")
 
-@lru_cache(maxsize=1)
+
 def get_sentiment_analyzer():
-    return pipeline("sentiment-analysis")
+    return _load_pipeline("sentiment-analysis", None)
 
-@lru_cache(maxsize=1)
+
 def get_emotion_analyzer():
-    return pipeline(
+    return _load_pipeline(
         "text-classification",
-        model="j-hartmann/emotion-english-distilroberta-base",
-        top_k=None
+        "j-hartmann/emotion-english-distilroberta-base",
+        (("top_k", None),),
     )
 
-@lru_cache(maxsize=8)
+
 def get_translator_back(lang_code):
     model_name = f"Helsinki-NLP/opus-mt-en-{lang_code}"
-    return pipeline("translation", model=model_name)
+    return _load_pipeline("translation", model_name)

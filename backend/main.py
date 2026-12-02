@@ -5,12 +5,6 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from backend.config import settings
-from backend.ml.model_cache import (
-    get_translator_to_en,
-    get_summarizer,
-    get_sentiment_analyzer,
-    get_emotion_analyzer
-)
 from backend.routers.analyze import router as analyze_router
 from backend.worker import podcast_worker
 
@@ -23,8 +17,6 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     handlers=[logging.FileHandler(settings.LOG_FILE), logging.StreamHandler()],
 )
-logger = logging.getLogger(__name__)
-
 app = FastAPI(title="Echoscribe API", version="1.0.0")
 
 app.add_middleware(
@@ -37,16 +29,6 @@ app.add_middleware(
 
 @app.on_event("startup")
 async def startup():
-    # Pre-load the PyTorch models. Whisper runs in an isolated process per job.
-    try:
-        get_translator_to_en()
-        get_summarizer()
-        get_sentiment_analyzer()
-        get_emotion_analyzer()
-    except Exception as e:
-        logger.error(f"Error preloading models during startup: {e}")
-
-    # Start background worker task
     asyncio.create_task(podcast_worker.start())
 
 @app.on_event("shutdown")

@@ -13,6 +13,7 @@ from backend.ml.model_cache import (
     get_sentiment_analyzer,
     get_emotion_analyzer,
     get_translator_back,
+    clear_model_cache,
 )
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,26 @@ class PodcastWorker:
                             perf_counter() - stage_started,
                         )
 
+                async def run_model_stage(
+                    load_stage_name,
+                    stage_name,
+                    model_loader,
+                    operation,
+                    *operation_args,
+                    loader_args=(),
+                ):
+                    model = None
+                    try:
+                        model = await run_stage(
+                            load_stage_name, model_loader, *loader_args
+                        )
+                        return await run_stage(
+                            stage_name, operation, model, *operation_args
+                        )
+                    finally:
+                        model = None
+                        clear_model_cache()
+
                 # 1. Transcribe audio
                 transcript, detected_lang = await run_stage(
                     "transcription",
@@ -72,26 +93,20 @@ class PodcastWorker:
                 # 2. Translate text if lang != "en"
                 translated_transcript = transcript
                 if detected_lang != "en":
-                    translator_to_en = await run_stage(
+                    translated_transcript = await run_model_stage(
                         "load translator",
-                        get_translator_to_en,
-                    )
-                    translated_transcript = await run_stage(
                         "translation to English",
+                        get_translator_to_en,
                         processor.translate_text,
-                        translator_to_en,
                         transcript,
                     )
 
                 # 3. Summarize text
-                summarizer_model = await run_stage(
+                summary_en = await run_model_stage(
                     "load summarizer",
-                    get_summarizer,
-                )
-                summary_en = await run_stage(
                     "summarization",
+                    get_summarizer,
                     processor.summarize_text,
-                    summarizer_model,
                     translated_transcript,
                 )
 
@@ -102,17 +117,14 @@ class PodcastWorker:
                 summary_original = summary_en
                 if detected_lang != "en":
                     try:
-                        translator_back = await run_stage(
+                        summary_original = await run_model_stage(
                             "load back-translator",
-                            get_translator_back,
-                            detected_lang,
-                        )
-                        summary_original = await run_stage(
                             "translation to original language",
+                            get_translator_back,
                             processor.translate_text,
-                            translator_back,
                             summary_en,
                             1000,  # max length for back translation
+                            loader_args=(detected_lang,),
                         )
                     except Exception:
                         logger.warning(
@@ -123,26 +135,20 @@ class PodcastWorker:
                         summary_original = summary_en
 
                 # 5. Analyze sentiment
-                sentiment_analyzer = await run_stage(
+                sentiment_res = await run_model_stage(
                     "load sentiment model",
-                    get_sentiment_analyzer,
-                )
-                sentiment_res = await run_stage(
                     "sentiment analysis",
+                    get_sentiment_analyzer,
                     processor.analyze_sentiment,
-                    sentiment_analyzer,
                     translated_transcript,
                 )
 
                 # 6. Analyze emotions
-                emotion_analyzer = await run_stage(
+                emotions_res = await run_model_stage(
                     "load emotion model",
-                    get_emotion_analyzer,
-                )
-                emotions_res = await run_stage(
                     "emotion analysis",
+                    get_emotion_analyzer,
                     processor.analyze_emotions,
-                    emotion_analyzer,
                     translated_transcript,
                 )
 
