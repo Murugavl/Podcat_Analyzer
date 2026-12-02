@@ -1,0 +1,11 @@
+.git
+.venv
+**/.venv
+**/__pycache__
+.env
+**/.env
+audio/
+logs/
+frontend/
+legacy/
+backend/tests/
